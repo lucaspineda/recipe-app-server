@@ -11,6 +11,7 @@ import {
   createPortalSession,
   createSetupIntent,
 } from "../billing/checkout";
+import { completePackPayment, createPackPayment } from "../billing/pack";
 
 export interface AuthGuardRequest extends Request {
   uid: string;
@@ -47,6 +48,8 @@ export const SubscriptionController = {
   completeSubscription: handle((uid, req, deps) => completeSubscription(uid, req.body, deps)),
   cancelSubscription: handle((uid, _req, deps) => cancelSubscription(uid, deps)),
   createPortalSession: handle((uid, req, deps) => createPortalSession(uid, req.body, deps)),
+  createPackPayment: handle((uid, req, deps) => createPackPayment(uid, req.body, deps)),
+  completePackPayment: handle((uid, req, deps) => completePackPayment(uid, req.body, deps)),
   createSubscription: handle((uid, req, deps) =>
     createCheckoutSession(uid, req.body, req.get("origin") || undefined, deps),
   ),

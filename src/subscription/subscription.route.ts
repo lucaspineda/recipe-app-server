@@ -9,6 +9,9 @@ router.post("/confirm-subscription", SubscriptionController.confirmSubscription)
 router.post("/complete-subscription", SubscriptionController.completeSubscription);
 router.post("/cancel", SubscriptionController.cancelSubscription);
 router.post("/portal", SubscriptionController.createPortalSession);
+// "Pacote 10 receitas", paid once.
+router.post("/pack-payment", SubscriptionController.createPackPayment);
+router.post("/complete-pack", SubscriptionController.completePackPayment);
 router.post("/subscribe", SubscriptionController.createSubscription);
 
 export default router;

@@ -15,7 +15,13 @@ For every free account (`plan.planId == 1`) whose last reset was 30 or more days
 
 There's an hour of slack on the 30 days, so a daily run at the same time doesn't slip a day each month.
 
-- **Paid plans** aren't touched. The Stripe `invoice.paid` webhook refills them each billing period.
+- **Pack recipes** (`plan.packRecipes`, from the R$6,90 "Pacote 10 receitas") never expire. They are part
+  of `plan.recipeCount`, and the 3 free recipes come on top of them: 2 pack recipes left becomes 5.
+  `plan.packRecipes` is lowered to the recipes left if it's above them.
+- **Monthly paid plans** aren't touched. The Stripe `invoice.paid` webhook refills them each billing period.
+- **Yearly Premium** (`plan.interval == "year"`) pays once a year, so this job refills it every 30 days to
+  `plan.monthlyRecipes` (40) plus any pack recipes, as long as `plan.expiresAt` is still ahead. The summary
+  counts these in `yearly`, apart from the free accounts.
 - **A recipe made between the read and the write** makes Firestore refuse the write. The account is reset on
   the next run instead.
 - **Running the job twice** is harmless: accounts reset the first time aren't due again.
