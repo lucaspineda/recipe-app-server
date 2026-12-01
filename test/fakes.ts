@@ -1,11 +1,44 @@
 import type Stripe from "stripe";
-import { BillingDoc, BillingStore, CatalogPlan, UserDoc } from "../src/billing/types";
+import { BillingDoc, BillingStore, CatalogPlan, PackPurchase, UserDoc } from "../src/billing/types";
+import { creditsAfterPack } from "../src/billing/credits";
 
+// The catalog after the new offer: Premium monthly or yearly, Premium Plus retired, a 10-recipe pack.
 export const PLANS: CatalogPlan[] = [
   { id: 1, name: "Básico", cost: 0, priceId: "", recipeCount: 3 },
-  { id: 2, name: "Premium", cost: 9.99, priceId: "price_premium", recipeCount: 40 },
-  { id: 3, name: "Premium Plus", cost: 49.99, priceId: "price_plus", recipeCount: null },
+  {
+    id: 2,
+    name: "Premium",
+    cost: 9.9,
+    priceId: "price_premium",
+    recipeCount: 40,
+    annualPriceId: "price_premium_year",
+    annualCost: 79.9,
+    legacyPriceIds: ["price_premium_999"],
+  },
+  { id: 3, name: "Premium Plus", cost: 49.99, priceId: "price_plus", recipeCount: null, hidden: true },
+  { id: 4, name: "Pacote 10 receitas", cost: 6.9, priceId: "price_pack10", recipeCount: 10, kind: "pack" },
 ];
+
+// Stripe prices the fake knows: [unit_amount, interval or null for one-off]
+const PRICES: Record<string, [number, "month" | "year" | null]> = {
+  price_premium: [990, "month"],
+  price_premium_999: [999, "month"],
+  price_premium_year: [7990, "year"],
+  price_plus: [4999, "month"],
+  price_pack10: [690, null],
+};
+
+export function priceObject(id: string) {
+  const [amount, interval] = PRICES[id] ?? [0, "month"];
+  return {
+    id,
+    active: true,
+    currency: "brl",
+    unit_amount: amount,
+    type: interval ? "recurring" : "one_time",
+    recurring: interval ? { interval } : null,
+  };
+}
 
 export const FREE_PLAN = { planId: 1, name: "Básico", cost: 0, recipeCount: 3 };
 
@@ -21,7 +54,13 @@ export class FakeStore implements BillingStore {
     return PLANS.find((p) => p.id === id) ?? null;
   }
   async getPlanByPriceId(priceId: string) {
-    return PLANS.find((p) => p.priceId && p.priceId === priceId) ?? null;
+    if (!priceId) return null;
+    return (
+      PLANS.find((p) => p.priceId === priceId) ??
+      PLANS.find((p) => p.annualPriceId === priceId) ??
+      PLANS.find((p) => p.legacyPriceIds?.includes(priceId)) ??
+      null
+    );
   }
   async getUser(uid: string) {
     const user = this.users.get(uid);
@@ -37,6 +76,18 @@ export class FakeStore implements BillingStore {
   async patchBilling(uid: string, fields: BillingDoc) {
     const user = this.doc(uid);
     user.billing = { ...(user.billing ?? {}), ...fields };
+  }
+
+  purchases = new Map<string, PackPurchase & { uid: string }>();
+
+  async grantPackOnce(uid: string, purchase: PackPurchase) {
+    if (this.purchases.has(purchase.paymentIntentId)) return "already_granted" as const;
+    const user = this.users.get(uid);
+    if (!user) return "no_user" as const;
+    const credits = creditsAfterPack(user.plan, purchase.recipes);
+    user.plan = { ...(user.plan ?? {}), recipeCount: credits.recipeCount, packRecipes: credits.packRecipes };
+    this.purchases.set(purchase.paymentIntentId, { ...purchase, uid });
+    return "granted" as const;
   }
 
   doc(uid: string): UserDoc {
@@ -58,6 +109,9 @@ export class FakeStripe {
   customers = new Map<string, any>();
   subscriptions = new Map<string, any>();
   paymentMethods = new Map<string, any>();
+  paymentIntents = new Map<string, any>();
+  /** What happens when the browser confirms the next pack payment */
+  nextPackPayment: Outcome = "succeeds";
   /** What happens to the first payment of the next subscription */
   nextPayment: Outcome = "succeeds";
   nowSeconds = 1_780_000_000;
@@ -76,12 +130,28 @@ export class FakeStripe {
       cancel_at_period_end: false,
       cancel_at: null,
       current_period_end: this.nowSeconds + 30 * 86400,
-      items: { data: [{ price: { id: fields.price } }] },
+      items: { data: [{ price: priceObject(fields.price) }] },
       latest_invoice: null,
       ...fields,
     };
     this.subscriptions.set(id, sub);
     return sub;
+  }
+
+  // What stripe.confirmCardPayment does in the browser for a pack payment.
+  confirmPackInBrowser(paymentIntentId: string) {
+    const pi = this.paymentIntents.get(paymentIntentId);
+    const outcome = this.nextPackPayment;
+    if (outcome === "succeeds") {
+      pi.status = "succeeded";
+      pi.amount_received = pi.amount;
+    } else if (outcome === "requires_action") {
+      pi.status = "requires_action";
+    } else {
+      pi.status = "requires_payment_method";
+      pi.last_payment_error = { code: "card_declined", decline_code: outcome.split(":")[1] };
+    }
+    return pi;
   }
 
   // The bank confirmed 3-D Secure.
@@ -110,6 +180,36 @@ export class FakeStripe {
           self.calls.push("customers.update");
           Object.assign(self.customers.get(id), params);
           return self.customers.get(id);
+        },
+      },
+      prices: {
+        async retrieve(id: string) {
+          if (!PRICES[id]) throw missing("price");
+          return priceObject(id);
+        },
+      },
+      paymentIntents: {
+        async create(params: any) {
+          self.calls.push("paymentIntents.create");
+          const pi = {
+            id: self.newId("pi"),
+            object: "payment_intent",
+            status: "requires_payment_method",
+            client_secret: "pi_pack_secret",
+            amount: params.amount,
+            amount_received: 0,
+            currency: params.currency,
+            customer: params.customer,
+            metadata: params.metadata ?? {},
+            payment_method_types: params.payment_method_types,
+          };
+          self.paymentIntents.set(pi.id, pi);
+          return pi;
+        },
+        async retrieve(id: string) {
+          const pi = self.paymentIntents.get(id);
+          if (!pi) throw missing("payment_intent");
+          return pi;
         },
       },
       setupIntents: {

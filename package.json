@@ -8,7 +8,7 @@
     "start:dev": "dotenv -e .env -- tsx watch src/services/server.ts",
     "build": "tsc",
     "test": "tsx --test test/*.test.ts",
-    "test:emulator": "firebase emulators:exec --config test-emulator/firebase.json --only firestore --project demo-credits-reset \"tsx --test test-emulator/*.test.ts\"",
+    "test:emulator": "firebase emulators:exec --config test-emulator/firebase.json --only firestore --project demo-credits-reset \"tsx --test --test-concurrency=1 test-emulator/*.test.ts\"",
     "start": "node src/services/server.ts",
     "deploy": "tsc && gcloud run deploy --source .",
     "deploy:only": "gcloud run deploy --source .",

@@ -31,7 +31,11 @@ export function firestoreCreditsStore(db: Firestore = getFirestore()): CreditsRe
       try {
         await writer.update(
           db.collection("users").doc(candidate.uid),
-          { "plan.recipeCount": fields.recipeCount, "plan.updatedAt": Timestamp.fromDate(fields.updatedAt) },
+          {
+            "plan.recipeCount": fields.recipeCount,
+            "plan.updatedAt": Timestamp.fromDate(fields.updatedAt),
+            ...(fields.packRecipes !== undefined ? { "plan.packRecipes": fields.packRecipes } : {}),
+          },
           { lastUpdateTime: candidate.version as Timestamp },
         );
         return true;

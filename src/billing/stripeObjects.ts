@@ -38,4 +38,9 @@ export function subscriptionPriceId(subscription: Stripe.Subscription): string |
   return subscription.items?.data?.[0]?.price?.id ?? null;
 }
 
+// "year" for the yearly Premium price; everything else, including older subscriptions, is monthly.
+export function subscriptionInterval(subscription: Stripe.Subscription): "month" | "year" {
+  return subscription.items?.data?.[0]?.price?.recurring?.interval === "year" ? "year" : "month";
+}
+
 export const LIVE_STATUSES: ReadonlyArray<Stripe.Subscription.Status> = ["active", "trialing", "past_due"];

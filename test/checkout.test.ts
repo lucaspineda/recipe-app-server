@@ -49,7 +49,7 @@ describe("checkout", () => {
     assert.equal(result.status, "active");
     const sub = fake.subscriptions.get(result.subscriptionId);
     assert.equal(sub.items.data[0].price.id, "price_premium");
-    assert.deepEqual(sub.metadata, { uid: "u1", planId: "2" });
+    assert.deepEqual(sub.metadata, { uid: "u1", planId: "2", interval: "month" });
     const user = store.doc("u1");
     assert.equal(user.plan?.planId, 2);
     assert.equal(user.plan?.name, "Premium");
@@ -135,7 +135,10 @@ describe("checkout", () => {
     const { deps } = setup(newUser());
     const { customerId } = await createSetupIntent("u1", deps);
     await confirmSubscription("u1", { customerId, paymentMethodId: "pm_1", planId: 2 }, deps);
-    const error = await rejectsWith(confirmSubscription("u1", { customerId, paymentMethodId: "pm_2", planId: 3 }, deps), 409);
+    const error = await rejectsWith(
+      confirmSubscription("u1", { customerId, paymentMethodId: "pm_2", planId: 2, interval: "year" }, deps),
+      409,
+    );
     assert.equal(error.body.code, "already_subscribed");
   });
 

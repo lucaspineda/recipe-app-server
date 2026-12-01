@@ -1,8 +1,8 @@
 import type Stripe from "stripe";
-import { BillingDeps, CatalogPlan, UserDoc } from "./types";
+import { BillingDeps, BillingInterval, CatalogPlan, UserDoc } from "./types";
 import { HttpError, declineMessage } from "./errors";
 import { grantPaidPlan, resolvePlan } from "./access";
-import { LIVE_STATUSES, idOf, subscriptionPeriodEnd, toDate } from "./stripeObjects";
+import { LIVE_STATUSES, idOf, subscriptionInterval, subscriptionPeriodEnd, toDate } from "./stripeObjects";
 
 const clock = (deps: BillingDeps) => (deps.now ? deps.now() : new Date());
 
@@ -21,18 +21,32 @@ export function safeReturnUrl(candidate: unknown, fallbackPath: string): string 
   return `${ALLOWED_RETURN_ORIGINS[0]}${fallbackPath}`;
 }
 
-async function paidPlanFrom(body: any, deps: BillingDeps): Promise<CatalogPlan> {
+const INVALID_PLAN = () => new HttpError(400, { code: "invalid_plan", message: "Plano inválido." });
+
+async function catalogPlanFrom(body: any, deps: BillingDeps): Promise<CatalogPlan> {
   // The web app used to send the whole plan object; only its id is read now.
   const planId = Number(body?.planId ?? body?.plan?.id);
   const plan = Number.isFinite(planId) && planId > 0 ? await deps.store.getPlanById(planId) : null;
-  if (!plan || !plan.priceId || !(plan.cost > 0)) {
-    throw new HttpError(400, { code: "invalid_plan", message: "Plano inválido." });
-  }
+  if (!plan || !plan.priceId || !(plan.cost > 0) || plan.hidden) throw INVALID_PLAN();
   return plan;
 }
 
+// A plan to subscribe to, and the Stripe price for the chosen billing interval.
+async function subscriptionPlanFrom(
+  body: any,
+  deps: BillingDeps,
+): Promise<{ plan: CatalogPlan; interval: BillingInterval; priceId: string }> {
+  const plan = await catalogPlanFrom(body, deps);
+  if (plan.kind === "pack") throw INVALID_PLAN();
+  if (body?.interval === "year") {
+    if (!plan.annualPriceId) throw INVALID_PLAN();
+    return { plan, interval: "year", priceId: plan.annualPriceId };
+  }
+  return { plan, interval: "month", priceId: plan.priceId };
+}
+
 // Reuses the user's Stripe customer, so retries don't create a new customer each time.
-async function ensureCustomer(uid: string, user: UserDoc | null, deps: BillingDeps): Promise<string> {
+export async function ensureCustomer(uid: string, user: UserDoc | null, deps: BillingDeps): Promise<string> {
   const existing = user?.billing?.customerId;
   if (existing) {
     try {
@@ -82,6 +96,7 @@ async function settle(uid: string, plan: CatalogPlan, subscription: Stripe.Subsc
       subscriptionId: subscription.id,
       periodEnd: subscriptionPeriodEnd(subscription),
       now: clock(deps),
+      interval: subscriptionInterval(subscription),
     });
     return { status: "active", subscriptionId: subscription.id };
   }
@@ -120,7 +135,7 @@ export async function createSetupIntent(uid: string, deps: BillingDeps) {
 export async function confirmSubscription(uid: string, body: any, deps: BillingDeps): Promise<SettleResult> {
   const paymentMethodId = typeof body?.paymentMethodId === "string" ? body.paymentMethodId : null;
   if (!paymentMethodId) throw new HttpError(400, { code: "invalid_request", message: "Cartão não informado." });
-  const plan = await paidPlanFrom(body, deps);
+  const { plan, interval, priceId } = await subscriptionPlanFrom(body, deps);
 
   const user = await deps.store.getUser(uid);
   const customerId = user?.billing?.customerId;
@@ -139,15 +154,17 @@ export async function confirmSubscription(uid: string, body: any, deps: BillingD
   const subscription = await deps.stripe.subscriptions.create(
     {
       customer: customerId,
-      items: [{ price: plan.priceId }],
+      items: [{ price: priceId }],
       default_payment_method: paymentMethodId,
       payment_behavior: "allow_incomplete",
-      metadata: { uid, planId: String(plan.id) },
+      metadata: { uid, planId: String(plan.id), interval },
       expand: ["latest_invoice.payment_intent"],
     },
     // A double click or a network retry returns the same subscription instead of creating a second one.
     // The previous subscription id is part of the key, so a new attempt after a replaced one isn't blocked.
-    { idempotencyKey: `subscribe:${uid}:${paymentMethodId}:${plan.id}:${user?.billing?.subscriptionId ?? "none"}` },
+    {
+      idempotencyKey: `subscribe:${uid}:${paymentMethodId}:${plan.id}:${interval}:${user?.billing?.subscriptionId ?? "none"}`,
+    },
   );
   return settle(uid, plan, subscription, deps);
 }
@@ -215,7 +232,7 @@ export async function createPortalSession(uid: string, body: any, deps: BillingD
 
 // Older Stripe Checkout flow (POST /subscription/subscribe). The web app doesn't call it today.
 export async function createCheckoutSession(uid: string, body: any, origin: string | undefined, deps: BillingDeps) {
-  const plan = await paidPlanFrom(body, deps);
+  const { plan } = await subscriptionPlanFrom({ planId: body?.planId ?? body?.plan?.id }, deps);
   const user = await deps.store.getUser(uid);
   const customerId = await ensureCustomer(uid, user, deps);
   const session = await deps.stripe.checkout.sessions.create({

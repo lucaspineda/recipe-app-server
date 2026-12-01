@@ -1,7 +1,15 @@
 import type Stripe from "stripe";
 import { BillingDeps } from "./types";
 import { downgradeToFree, grantPaidPlan, isPaidPlan, resolvePlan } from "./access";
-import { idOf, invoicePeriodEnd, invoiceSubscriptionId, subscriptionPeriodEnd, toDate } from "./stripeObjects";
+import {
+  idOf,
+  invoicePeriodEnd,
+  invoiceSubscriptionId,
+  subscriptionInterval,
+  subscriptionPeriodEnd,
+  toDate,
+} from "./stripeObjects";
+import { grantPackFromPaymentIntent } from "./pack";
 
 // Applies one verified Stripe event to Firestore and returns a short outcome for the logs.
 // Every branch can run twice for the same event without changing the result.
@@ -15,6 +23,8 @@ export async function handleStripeEvent(event: Stripe.Event, deps: BillingDeps):
       return onSubscriptionUpdated(event.data.object as Stripe.Subscription, deps);
     case "customer.subscription.deleted":
       return onSubscriptionDeleted(event.data.object as Stripe.Subscription, deps);
+    case "payment_intent.succeeded":
+      return onPaymentIntentSucceeded(event.data.object as Stripe.PaymentIntent, deps);
     default:
       return `ignored ${event.type}`;
   }
@@ -42,8 +52,17 @@ async function onInvoicePaid(invoice: Stripe.Invoice, deps: BillingDeps): Promis
     subscriptionId,
     periodEnd: invoicePeriodEnd(invoice) ?? subscriptionPeriodEnd(subscription),
     now: clock(deps),
+    interval: subscriptionInterval(subscription),
   });
   return `granted plan ${plan.id} to ${uid}`;
+}
+
+// A one-off payment. Only packs are sold this way; subscription payments carry no pack metadata.
+async function onPaymentIntentSucceeded(paymentIntent: Stripe.PaymentIntent, deps: BillingDeps): Promise<string> {
+  const outcome = await grantPackFromPaymentIntent(paymentIntent, deps);
+  if (outcome === "not_a_pack") return "ignored: not a pack payment";
+  if (outcome === "granted") return `granted pack ${paymentIntent.metadata.recipes} recipes to ${paymentIntent.metadata.uid}`;
+  return `pack ${paymentIntent.id}: ${outcome}`;
 }
 
 // A renewal failed. Stripe keeps retrying for about two weeks; the user keeps the plan meanwhile and the
