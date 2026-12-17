@@ -55,6 +55,10 @@ const SINGLE_RECIPE_JSON = `{
   "Dificuldade": "XXX"
 }`;
 
+// gemini-3.5-flash-lite often writes "half" as the Chinese "半" instead of "½" (8 of 24 test recipes). Asking for
+// "meia"/"meio" in words brought that to 1 of 24; recipeText.ts cleans what still slips through.
+const LANGUAGE_RULE = `- Escreva todo o texto em português do Brasil, só com o alfabeto latino. Nunca use palavras ou caracteres de outros idiomas (chinês, japonês, árabe etc.). Para metade, escreva por extenso "meia" ou "meio" (ex.: "meia xícara", "meia cebola", "1 xícara e meia").`;
+
 const MULTIPLE_RECIPE_JSON = `{
   "receitas": [
     ${SINGLE_RECIPE_JSON}
@@ -98,6 +102,7 @@ ${levelInstructions}
 
 Instruções adicionais para a receita:
 - Seja específico em qual tipo de panela adequada para cada etapa da receita.
+${LANGUAGE_RULE}
 - Retorne APENAS o JSON, sem markdown ou texto adicional.
 
 Retorne um objeto JSON no seguinte formato:
@@ -122,6 +127,7 @@ ${levelInstructions}
 Instruções adicionais para as receitas:
 - Cada receita deve ser DIFERENTE das outras (pratos distintos, não variações do mesmo prato).
 - Seja específico em qual tipo de panela adequada para cada etapa da receita.
+${LANGUAGE_RULE}
 - Retorne APENAS o JSON, sem markdown ou texto adicional.
 
 Retorne um objeto JSON no seguinte formato:
@@ -148,6 +154,7 @@ Aplique a instrução do usuário às receitas acima. Regras:
 - Se o usuário pedir para trocar um ingrediente, substitua nos ingredientes E no modo de preparo.
 - Recalcule as informações nutricionais se houve mudança nos ingredientes.
 - Mantenha o mesmo número de receitas.
+${LANGUAGE_RULE}
 - Retorne APENAS o JSON, sem markdown ou texto adicional.
 
 Retorne o JSON atualizado no mesmo formato das receitas originais.`;
