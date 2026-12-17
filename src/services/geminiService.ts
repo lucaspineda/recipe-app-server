@@ -7,6 +7,7 @@ import {
   buildImagePrompt,
 } from './promptBuilder';
 import { QuotaRetryOptions, retryOnQuota } from './quotaRetry';
+import { cleanRecipeText } from './recipeText';
 
 const GCP_PROJECT = 'recipe-app-1bbdc';
 
@@ -75,6 +76,18 @@ export async function parseWithRetry(route: string, generate: () => Promise<stri
   }
 }
 
+// The app shows the model's strings as they are, so a stray "半" (Chinese "half") would reach the user.
+export function cleanModelJson<T>(route: string, parsed: T): T {
+  const { value, changes } = cleanRecipeText(parsed);
+  for (const { before, after } of changes.slice(0, 5)) {
+    console.warn(`[gemini] ${route} cleaned foreign script: ${JSON.stringify(before)} -> ${JSON.stringify(after)}`);
+  }
+  if (changes.length > 5) {
+    console.warn(`[gemini] ${route} cleaned foreign script in ${changes.length - 5} more field(s)`);
+  }
+  return value;
+}
+
 async function generateText(route: string, prompt: string, maxOutputTokens: number): Promise<string | undefined> {
   const ai = getAIClient(TEXT_LOCATION);
   const startedAt = Date.now();
@@ -96,7 +109,7 @@ export async function generateSingleRecipe(preferences: RecipePreferences): Prom
 
   console.log('Generated prompt:', prompt);
 
-  return parseWithRetry('single', () => generateText('single', prompt, 4096));
+  return cleanModelJson('single', await parseWithRetry('single', () => generateText('single', prompt, 4096)));
 }
 
 export async function generateMultipleRecipes(preferences: RecipePreferences): Promise<object> {
@@ -104,7 +117,7 @@ export async function generateMultipleRecipes(preferences: RecipePreferences): P
 
   console.log('Generated prompt:', prompt);
 
-  return parseWithRetry('options', () => generateText('options', prompt, 16384));
+  return cleanModelJson('options', await parseWithRetry('options', () => generateText('options', prompt, 16384)));
 }
 
 export async function refineRecipes(input: RefinementInput): Promise<object> {
@@ -112,7 +125,7 @@ export async function refineRecipes(input: RefinementInput): Promise<object> {
 
   console.log('Refinement prompt:', prompt);
 
-  const parsed = await parseWithRetry('refine', () => generateText('refine', prompt, 16384));
+  const parsed = cleanModelJson('refine', await parseWithRetry('refine', () => generateText('refine', prompt, 16384)));
 
   // Normalize: ensure response always has { receitas: [...] } structure
   if (Array.isArray(parsed)) {
